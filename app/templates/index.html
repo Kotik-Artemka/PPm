@@ -1,0 +1,236 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Task Manager</title>
+    <link rel="stylesheet" href="{% static 'style.css' %}">
+</head>
+<body>
+    <div id="auth" class="container">
+        <h2>📋 Управление задачами</h2>
+        <div class="auth-box">
+            <h3>Вход / Регистрация</h3>
+            <input type="text" id="username" placeholder="Логин" autocomplete="off">
+            <input type="password" id="password" placeholder="Пароль">
+            <div class="auth-buttons">
+                <button onclick="login()" class="btn-primary">Вход</button>
+                <button onclick="register()" class="btn-secondary">Регистрация</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="app" style="display:none;">
+        <div class="header">
+            <h1>📌 Мои задачи</h1>
+            <button onclick="logout()" class="btn-danger">Выйти</button>
+        </div>
+
+        <div class="add-task">
+            <input type="text" id="title" placeholder="Название задачи" maxlength="200">
+            <textarea id="description" placeholder="Описание (необязательно)" rows="2"></textarea>
+            <select id="priority">
+                <option value="low">🟢 Низкий приоритет</option>
+                <option value="medium" selected>🟡 Средний приоритет</option>
+                <option value="high">🔴 Высокий приоритет</option>
+            </select>
+            <button onclick="addTask()" class="btn-success">➕ Добавить задачу</button>
+        </div>
+
+        <div class="filters">
+            <div class="filter-group">
+                <label>📊 Статус:</label>
+                <select id="filterStatus" onchange="loadTasks()">
+                    <option value="all">Все</option>
+                    <option value="new">🆕 Новые</option>
+                    <option value="in_progress">⚙️ В работе</option>
+                    <option value="done">✅ Выполненные</option>
+                </select>
+            </div>
+            <div class="filter-group">
+                <label>🔄 Сортировка:</label>
+                <select id="sortBy" onchange="loadTasks()">
+                    <option value="created_at">📅 По дате</option>
+                    <option value="priority">⭐ По приоритету</option>
+                </select>
+            </div>
+        </div>
+
+        <div id="taskList" class="task-list"></div>
+    </div>
+
+    <script>
+        let token = localStorage.getItem('token');
+
+        if (token) {
+            document.getElementById('auth').style.display = 'none';
+            document.getElementById('app').style.display = 'block';
+            loadTasks();
+        }
+
+        async function request(url, method, body = null) {
+            const headers = { 'Content-Type': 'application/json' };
+            if (token) headers['Authorization'] = `Token ${token}`;
+            
+            // Убедись, что URL правильный
+            const fullUrl = url.startsWith('/') ? url : `/${url}`;
+            
+            const res = await fetch(fullUrl, { 
+                method, 
+                headers, 
+                body: body ? JSON.stringify(body) : null 
+            });
+            
+            if (!res.ok) {
+                const text = await res.text();
+                throw new Error(`Ошибка ${res.status}: ${text.substring(0, 100)}`);
+            }
+            return res.json();
+        }
+
+        async function register() {
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            
+            if (!username || !password) {
+                alert('Заполните логин и пароль');
+                return;
+            }
+            
+            try {
+                const data = await request('/api/register/', 'POST', { username, password });
+                token = data.token;
+                localStorage.setItem('token', token);
+                document.getElementById('auth').style.display = 'none';
+                document.getElementById('app').style.display = 'block';
+                loadTasks();
+            } catch (error) {
+                alert('Ошибка регистрации: ' + error.message);
+            }
+        }
+
+        async function login() {
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            
+            if (!username || !password) {
+                alert('Заполните логин и пароль');
+                return;
+            }
+            
+            try {
+                const data = await request('/api/login/', 'POST', { username, password });
+                token = data.token;
+                localStorage.setItem('token', token);
+                document.getElementById('auth').style.display = 'none';
+                document.getElementById('app').style.display = 'block';
+                loadTasks();
+            } catch (error) {
+                alert('Ошибка входа: ' + error.message);
+            }
+        }
+
+        function logout() {
+            localStorage.removeItem('token');
+            location.reload();
+        }
+
+        async function loadTasks() {
+            try {
+                const filter = document.getElementById('filterStatus').value;
+                let url = '/api/tasks/';
+                if (filter !== 'all') url += `?status=${filter}`;
+                
+                let tasks = await request(url, 'GET');
+                
+                const sortBy = document.getElementById('sortBy').value;
+                if (sortBy === 'priority') {
+                    const priorityOrder = { 'high': 3, 'medium': 2, 'low': 1 };
+                    tasks.sort((a, b) => priorityOrder[b.priority] - priorityOrder[a.priority]);
+                } else {
+                    tasks.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+                }
+                
+                const container = document.getElementById('taskList');
+                if (tasks.length === 0) {
+                    container.innerHTML = '<div class="empty-state">✨ Нет задач. Добавьте первую!</div>';
+                    return;
+                }
+                
+                container.innerHTML = tasks.map(task => `
+                    <div class="task-card ${task.status === 'done' ? 'done' : ''}" data-id="${task.id}">
+                        <div class="task-header">
+                            <strong class="task-title">${escapeHtml(task.title)}</strong>
+                            <span class="priority-badge priority-${task.priority}">
+                                ${task.priority === 'high' ? '🔴' : task.priority === 'medium' ? '🟡' : '🟢'} 
+                                ${task.priority === 'high' ? 'Высокий' : task.priority === 'medium' ? 'Средний' : 'Низкий'}
+                            </span>
+                        </div>
+                        ${task.description ? `<div class="task-description">${escapeHtml(task.description)}</div>` : ''}
+                        <div class="task-meta">
+                            <span>📅 ${new Date(task.created_at).toLocaleString('ru-RU')}</span>
+                            <div class="task-actions">
+                                <select onchange="updateStatus(${task.id}, this.value)" class="status-select">
+                                    <option value="new" ${task.status === 'new' ? 'selected' : ''}>🆕 Новая</option>
+                                    <option value="in_progress" ${task.status === 'in_progress' ? 'selected' : ''}>⚙️ В работе</option>
+                                    <option value="done" ${task.status === 'done' ? 'selected' : ''}>✅ Выполнена</option>
+                                </select>
+                                <button onclick="deleteTask(${task.id})" class="btn-delete">🗑️</button>
+                            </div>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (error) {
+                console.error('Ошибка загрузки задач:', error);
+                alert('Ошибка загрузки задач: ' + error.message);
+            }
+        }
+
+        async function addTask() {
+            const title = document.getElementById('title').value.trim();
+            const description = document.getElementById('description').value.trim();
+            const priority = document.getElementById('priority').value;
+            
+            if (!title) {
+                alert('Введите название задачи');
+                return;
+            }
+            
+            try {
+                await request('/api/tasks/', 'POST', { title, description, priority });
+                document.getElementById('title').value = '';
+                document.getElementById('description').value = '';
+                loadTasks();
+            } catch (error) {
+                alert('Ошибка добавления: ' + error.message);
+            }
+        }
+
+        async function updateStatus(id, status) {
+            try {
+                await request(`/api/tasks/${id}/`, 'PATCH', { status });
+                loadTasks();
+            } catch (error) {
+                alert('Ошибка обновления: ' + error.message);
+            }
+        }
+
+        async function deleteTask(id) {
+            if (!confirm('Удалить задачу?')) return;
+            try {
+                await request(`/api/tasks/${id}/`, 'DELETE');
+                loadTasks();
+            } catch (error) {
+                alert('Ошибка удаления: ' + error.message);
+            }
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
